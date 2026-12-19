@@ -87,10 +87,14 @@ class TeslemetryStream:
         self.parse_timestamp = parse_timestamp
         self.manual = manual
         self.retries: int = 0
-        # Last cache position received, sent back on every reconnect. server, vin
-        # and topics are fixed for the object's lifetime; a caller wanting
-        # different ones creates a new stream rather than reusing this cursor.
+        # Last cache positions received, sent back on every reconnect. server,
+        # vin and topics are fixed for the object's lifetime; a caller wanting
+        # different ones creates a new stream rather than reusing these.
+        # _cursors holds one position per event `region`; _cursor is the last
+        # cursor from a server that names no region. Only one of the two is
+        # ever held (_track_cursor), so a reconnect never mixes them.
         self._cursor: Any = None
+        self._cursors: dict[str, Any] = {}
         self.vehicles: dict[str, TeslemetryStreamVehicle] = {}
         self.energysites: dict[int, TeslemetryStreamEnergySite] = {}
         self.fields: dict[str, Any] = {}
@@ -267,10 +271,16 @@ class TeslemetryStream:
             if self.vin:
                 url += f"/{self.vin}"
             headers = await self.headers()
-            # Explicit so the connect-time snapshot survives the server default changing.
-            params = {"cache": "true"}
+            # Explicit so behaviour survives a server default changing: the
+            # connect-time snapshot, and one stream of every region's products.
+            params = {"cache": "true", "local": "false"}
             if self.topics:
                 params["topics"] = ",".join(self.topics)
+            # Sending any <region>_cursor makes the server stamp each event's
+            # cursor with its own region's position; the legacy cursor means
+            # only the serving region's.
+            for region, cursor in self._cursors.items():
+                params[f"{region}_cursor"] = str(cursor)
             if self._cursor is not None:
                 params["cursor"] = str(self._cursor)
             response = await self._session.get(
@@ -296,6 +306,25 @@ class TeslemetryStream:
             )
             self.retries = 0
             self._update_connection_listeners(True)
+
+    def _track_cursor(self, data: dict[str, Any]) -> None:
+        """Keep the cache position an event carries, per region when it names one.
+
+        An event without a cursor keeps the last one received. A region-tagged
+        cursor is that region's position, so it replaces the legacy cursor; an
+        untagged one comes from a server predating regions, whose positions
+        are only the serving region's, so it replaces the regional ones.
+        """
+        cursor = data.get("cursor")
+        if cursor is None:
+            return
+        region = data.get("region")
+        if isinstance(region, str) and region:
+            self._cursors[region] = cursor
+            self._cursor = None
+        else:
+            self._cursor = cursor
+            self._cursors.clear()
 
     def disconnect(self) -> None:
         """
@@ -368,9 +397,7 @@ class TeslemetryStream:
                     field, _, value = line_in_bytes.decode("utf8").partition(": ")
                     if field == "data":
                         data = json.loads(value)
-                        # An event without a cursor keeps the last one received.
-                        if data.get("cursor") is not None:
-                            self._cursor = data["cursor"]
+                        self._track_cursor(data)
                         if self.parse_timestamp:
                             data["timestamp"] = _parse_created_at(data["createdAt"])
                         return cast(dict[str, Any], data)
