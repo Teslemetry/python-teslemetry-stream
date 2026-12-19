@@ -232,6 +232,7 @@ async def test_server_version_change(results: list[bool]) -> None:
         [
             FakeResponse([event(5), event(9, "na")]),
             FakeResponse([event(10, "na"), event(4, "eu"), event(11)]),
+            FakeResponse([event(12, "na")]),
             FakeResponse([event()]),
         ]
     )
@@ -260,6 +261,16 @@ async def test_server_version_change(results: list[bool]) -> None:
             sent_cursor_names(session, 2) == ["cursor"]
             and sent_cursor(session, 2) == "11",
             f"got {session.calls[2]['params']}",
+        )
+    )
+
+    await stream.__anext__()  # body ends, reconnects
+    results.append(
+        check(
+            "regional positions held before an untagged cursor are dropped",
+            sent_cursor(session, 3, "na_cursor") == "12"
+            and sent_cursor(session, 3, "eu_cursor") == "0",
+            f"got {session.calls[3]['params']}",
         )
     )
 
