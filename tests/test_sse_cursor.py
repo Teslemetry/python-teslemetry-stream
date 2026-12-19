@@ -4,8 +4,10 @@ after it. A first connect omits it and takes a full snapshot.
 
 Per-region resume (the per-region SSE cursor design): an event naming its
 `region` files its cursor under that region, sent back as `<region>_cursor`;
-a server that names no region keeps the legacy single `cursor`. Every connect
-sends `cache=true` and `local=false` explicitly.
+a first connect sends `na_cursor=0` and `eu_cursor=0` (no position yet), which
+is what makes the server give both regions' positions. A server that names no
+region keeps the legacy single `cursor`, sent alone. Every connect sends
+`cache=true` and `local=false` explicitly.
 """
 from __future__ import annotations
 
@@ -109,7 +111,7 @@ async def test_resume(results: list[bool]) -> None:
 
     await stream.__anext__()
     results.append(
-        check("first connect omits cursor", sent_cursor(session, 0) is None)
+        check("first connect omits the legacy cursor", sent_cursor(session, 0) is None)
     )
     results.append(check("cursor tracked from an event", stream._cursor == 5))
 
@@ -134,7 +136,7 @@ async def test_resume(results: list[bool]) -> None:
     )
     results.append(
         check(
-            "older server: no regional cursor sent",
+            "older server: the legacy cursor is sent alone",
             sent_cursor_names(session, 1) == ["cursor"],
             f"got {sent_cursor_names(session, 1)}",
         )
@@ -150,9 +152,11 @@ async def test_first_connect_params(results: list[bool]) -> None:
     params = session.calls[0]["params"]
     results.append(
         check(
-            "first connect sends no cursor of any kind",
-            sent_cursor_names(session, 0) == [],
-            f"got {sent_cursor_names(session, 0)}",
+            "first connect sends na_cursor=0 and eu_cursor=0 only",
+            sent_cursor_names(session, 0) == ["eu_cursor", "na_cursor"]
+            and sent_cursor(session, 0, "na_cursor") == "0"
+            and sent_cursor(session, 0, "eu_cursor") == "0",
+            f"got {session.calls[0]['params']}",
         )
     )
     results.append(check("first connect sends cache=true", params.get("cache") == "true"))
@@ -214,7 +218,8 @@ async def test_unknown_region(results: list[bool]) -> None:
         check(
             "an unknown region is sent as <region>_cursor",
             sent_cursor(session, 1, "ap_cursor") == "31"
-            and sent_cursor(session, 1, "na_cursor") == "5",
+            and sent_cursor(session, 1, "na_cursor") == "5"
+            and sent_cursor(session, 1, "eu_cursor") == "0",
             f"got {sent_cursor_names(session, 1)}",
         )
     )
@@ -239,8 +244,9 @@ async def test_server_version_change(results: list[bool]) -> None:
     results.append(
         check(
             "a region-tagged cursor replaces the legacy one",
-            sent_cursor_names(session, 1) == ["na_cursor"]
-            and sent_cursor(session, 1, "na_cursor") == "9",
+            sent_cursor_names(session, 1) == ["eu_cursor", "na_cursor"]
+            and sent_cursor(session, 1, "na_cursor") == "9"
+            and sent_cursor(session, 1, "eu_cursor") == "0",
             f"got {session.calls[1]['params']}",
         )
     )

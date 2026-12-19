@@ -117,7 +117,7 @@ async def main():
 
 ## Reconnects
 
-After a reconnect the stream resumes the connect-time snapshot from the last event `cursor` it received, so you are not resent what you already have. Events name the `region` whose cache they came from, and the stream keeps one cursor per region and sends each back (`na_cursor`, `eu_cursor`), so products from both regions resume. Against a server that names no region it keeps the single last `cursor`, as before. `server`, `vin` and `topics` are fixed for a stream object's lifetime; to use different ones, create a new `TeslemetryStream`, which starts with a full snapshot.
+After a reconnect the stream resumes the connect-time snapshot from the last event `cursor` it received, so you are not resent what you already have. Events name the `region` whose cache they came from, and the stream keeps one cursor per region and sends each back (`na_cursor`, `eu_cursor`, `0` before one is received), so products from both regions resume. Against a server that names no region it keeps the single last `cursor`, as before. `server`, `vin` and `topics` are fixed for a stream object's lifetime; to use different ones, create a new `TeslemetryStream`, which starts with a full snapshot.
 
 ## Energy Site Streaming
 

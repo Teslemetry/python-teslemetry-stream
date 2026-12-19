@@ -23,6 +23,10 @@ LOGGER = logging.getLogger(__package__)
 # (no slash) means string-only.
 _LIBRARY_HEADER = f"python teslemetry-stream/{version('teslemetry-stream')}"
 
+# Regions whose cursor every connect sends, 0 until one is received. A region
+# an event names beyond these is still kept and sent back (_track_cursor).
+_REGIONS = ("na", "eu")
+
 
 class TeslemetryStream:
     """Teslemetry Stream Client"""
@@ -276,13 +280,18 @@ class TeslemetryStream:
             params = {"cache": "true", "local": "false"}
             if self.topics:
                 params["topics"] = ",".join(self.topics)
-            # Sending any <region>_cursor makes the server stamp each event's
-            # cursor with its own region's position; the legacy cursor means
-            # only the serving region's.
-            for region, cursor in self._cursors.items():
-                params[f"{region}_cursor"] = str(cursor)
             if self._cursor is not None:
+                # Only a server that names no region gave positions.
                 params["cursor"] = str(self._cursor)
+            else:
+                # Sending any <region>_cursor makes the server stamp each
+                # event's cursor with its own region's position, so a first
+                # connect sends 0 (no position yet) to receive both regions'.
+                # An older server ignores these and sends the legacy cursor.
+                for region in _REGIONS:
+                    params[f"{region}_cursor"] = "0"
+                for region, cursor in self._cursors.items():
+                    params[f"{region}_cursor"] = str(cursor)
             response = await self._session.get(
                 url,
                 headers=headers,
