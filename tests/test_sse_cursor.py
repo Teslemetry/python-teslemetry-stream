@@ -1,7 +1,6 @@
-"""Checks the SSE `cursor` resume (the per-region SSE cursor design, and the
-vehicle metadata design that replaced its per-event region): each event's
-cursor is filed under its vehicle's region and sent back as `<region>_cursor`
-on every reconnect, so the connect snapshot starts after it.
+"""Checks the SSE `cursor` resume (the per-region SSE cursor design): each
+event's cursor is filed under its vehicle's region and sent back as
+`<region>_cursor` on every reconnect, so the connect snapshot starts after it.
 
 The region comes from the newest `vehicle_metadata` event for the vin on the
 current connection; until one has come, from the event's own `region`. A
