@@ -40,6 +40,7 @@ class Key(StrEnum):
     TOTALS = "totals"
     TARIFF_CONTENT_V2 = "tariff_content_v2"
     METADATA = "metadata"
+    VEHICLE_METADATA = "vehicle_metadata"
 
 
 class Metadata(StrEnum):

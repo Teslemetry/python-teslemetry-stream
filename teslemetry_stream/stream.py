@@ -94,11 +94,12 @@ class TeslemetryStream:
         # Last cache positions received, sent back on every reconnect. server,
         # vin and topics are fixed for the object's lifetime; a caller wanting
         # different ones creates a new stream rather than reusing these.
-        # _cursors holds one position per event `region`; _cursor is the last
-        # cursor from a server that names no region. Only one of the two is
-        # ever held (_track_cursor), so a reconnect never mixes them.
-        self._cursor: Any = None
+        # One position per region, filed by _track_cursor.
         self._cursors: dict[str, Any] = {}
+        # The region each vin's cursors count on the current connection, from
+        # its newest vehicle_metadata event. Per connection: cleared on every
+        # connect, because a new connection may place a vehicle elsewhere.
+        self._regions: dict[str, str] = {}
         self.vehicles: dict[str, TeslemetryStreamVehicle] = {}
         self.energysites: dict[int, TeslemetryStreamEnergySite] = {}
         self.fields: dict[str, Any] = {}
@@ -280,18 +281,13 @@ class TeslemetryStream:
             params = {"cache": "true", "local": "false"}
             if self.topics:
                 params["topics"] = ",".join(self.topics)
-            if self._cursor is not None:
-                # Only a server that names no region gave positions.
-                params["cursor"] = str(self._cursor)
-            else:
-                # Sending any <region>_cursor makes the server stamp each
-                # event's cursor with its own region's position, so a first
-                # connect sends 0 (no position yet) to receive both regions'.
-                # An older server ignores these and sends the legacy cursor.
-                for region in _REGIONS:
-                    params[f"{region}_cursor"] = "0"
-                for region, cursor in self._cursors.items():
-                    params[f"{region}_cursor"] = str(cursor)
+            # Sending any <region>_cursor makes the server stamp each event's
+            # cursor with its own region's position, so a first connect sends
+            # 0 (no position yet) to receive both regions'.
+            for region in _REGIONS:
+                params[f"{region}_cursor"] = "0"
+            for region, cursor in self._cursors.items():
+                params[f"{region}_cursor"] = str(cursor)
             response = await self._session.get(
                 url,
                 headers=headers,
@@ -310,6 +306,7 @@ class TeslemetryStream:
             if self._response is not None:
                 self._response.close()
             self._response = response
+            self._regions.clear()
             LOGGER.debug(
                 "Connected to %s with status %s", self._response.url, self._response.status
             )
@@ -317,23 +314,30 @@ class TeslemetryStream:
             self._update_connection_listeners(True)
 
     def _track_cursor(self, data: dict[str, Any]) -> None:
-        """Keep the cache position an event carries, per region when it names one.
+        """Keep the cache position an event carries, filed under its region.
 
-        An event without a cursor keeps the last one received. A region-tagged
-        cursor is that region's position, so it replaces the legacy cursor; an
-        untagged one comes from a server predating regions, whose positions
-        are only the serving region's, so it replaces the regional ones.
+        A vehicle_metadata event names the region a vin's cursors count on
+        this connection, replacing any earlier one for that vin. Until one
+        has come, the event's own `region` (servers before vehicle_metadata)
+        is used. A cursor with neither cannot be placed and is ignored: filing
+        it under a guessed region would resume that region from a position
+        that is not its own. An event without a cursor keeps the last one.
         """
+        vin = data.get(Key.VIN)
+        metadata = data.get(Key.VEHICLE_METADATA)
+        if isinstance(metadata, dict) and isinstance(vin, str):
+            region = metadata.get("region")
+            if isinstance(region, str) and region:
+                self._regions[vin] = region
+            return
         cursor = data.get("cursor")
         if cursor is None:
             return
-        region = data.get("region")
+        region = self._regions.get(vin) if isinstance(vin, str) else None
+        if region is None:
+            region = data.get("region")
         if isinstance(region, str) and region:
             self._cursors[region] = cursor
-            self._cursor = None
-        else:
-            self._cursor = cursor
-            self._cursors.clear()
 
     def disconnect(self) -> None:
         """

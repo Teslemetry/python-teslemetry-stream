@@ -1,13 +1,15 @@
-"""Checks the SSE `cursor` resume: the stream keeps the last `cursor` an event
-carried and sends it back on every reconnect, so the connect snapshot starts
-after it. A first connect omits it and takes a full snapshot.
+"""Checks the SSE `cursor` resume (the per-region SSE cursor design): each
+event's cursor is filed under its vehicle's region and sent back as
+`<region>_cursor` on every reconnect, so the connect snapshot starts after it.
 
-Per-region resume (the per-region SSE cursor design): an event naming its
-`region` files its cursor under that region, sent back as `<region>_cursor`;
-a first connect sends `na_cursor=0` and `eu_cursor=0` (no position yet), which
-is what makes the server give both regions' positions. A server that names no
-region keeps the legacy single `cursor`, sent alone. Every connect sends
-`cache=true` and `local=false` explicitly.
+The region comes from the newest `vehicle_metadata` event for the vin on the
+current connection; until one has come, from the event's own `region`. A
+cursor with neither is ignored. The map is reset on every connect, and a
+later metadata replaces an earlier one (the vehicle metadata design's
+mid-stream rule: the server sends the metadata again). A first connect sends
+`na_cursor=0` and `eu_cursor=0` (no position yet), which is what makes the
+server give both regions' positions. Every connect sends `cache=true` and
+`local=false` explicitly, and never a bare `cursor`.
 """
 from __future__ import annotations
 
@@ -24,9 +26,11 @@ def line(event: dict[str, Any]) -> bytes:
     return f"data: {json.dumps(event)}\n".encode()
 
 
-def event(cursor: int | None = None, region: str | None = None) -> dict[str, Any]:
+def event(
+    cursor: int | None = None, region: str | None = None, vin: str = VIN
+) -> dict[str, Any]:
     ev: dict[str, Any] = {
-        "vin": VIN,
+        "vin": vin,
         "createdAt": "2026-11-07T10:00:00.000Z",
         "data": {"Odometer": 1},
     }
@@ -35,6 +39,14 @@ def event(cursor: int | None = None, region: str | None = None) -> dict[str, Any
     if region is not None:
         ev["region"] = region
     return ev
+
+
+def metadata(region: str, vin: str = VIN) -> dict[str, Any]:
+    return {
+        "vehicle_metadata": {"region": region},
+        "vin": vin,
+        "createdAt": "2026-11-07T10:00:00.000Z",
+    }
 
 
 class FakeContent:
@@ -98,47 +110,21 @@ def check(label: str, ok: bool, detail: str = "") -> bool:
     return ok
 
 
-async def test_resume(results: list[bool]) -> None:
-    session = FakeSession(
-        [
-            FakeResponse([event(5), event()]),
-            FakeResponse([event(9)]),
-            FakeResponse([event()]),
-        ]
-    )
+async def test_cursor_without_region(results: list[bool]) -> None:
+    session = FakeSession([FakeResponse([event(5), event()]), FakeResponse([event()])])
     stream = make_stream(session, topics=["data"])
     stream.active = True
 
     await stream.__anext__()
-    results.append(
-        check("first connect omits the legacy cursor", sent_cursor(session, 0) is None)
-    )
-    results.append(check("cursor tracked from an event", stream._cursor == 5))
-
     await stream.__anext__()
-    results.append(
-        check("an event without cursor keeps the last value", stream._cursor == 5)
-    )
-
     await stream.__anext__()  # body ends, reconnects
     results.append(
         check(
-            "reconnect sends the last cursor",
-            sent_cursor(session, 1) == "5",
-            f"got {sent_cursor(session, 1)!r}",
-        )
-    )
-    results.append(
-        check(
-            "cursor sent next to cache=true",
-            session.calls[1]["params"].get("cache") == "true",
-        )
-    )
-    results.append(
-        check(
-            "older server: the legacy cursor is sent alone",
-            sent_cursor_names(session, 1) == ["cursor"],
-            f"got {sent_cursor_names(session, 1)}",
+            "a cursor with no metadata and no region is ignored",
+            sent_cursor_names(session, 1) == ["eu_cursor", "na_cursor"]
+            and sent_cursor(session, 1, "na_cursor") == "0"
+            and sent_cursor(session, 1, "eu_cursor") == "0",
+            f"got {session.calls[1]['params']}",
         )
     )
 
@@ -225,14 +211,64 @@ async def test_unknown_region(results: list[bool]) -> None:
     )
 
 
-async def test_server_version_change(results: list[bool]) -> None:
-    # A deploy can move the stream between a server that names regions and
-    # one that does not; each kind of cursor replaces the other.
+async def test_metadata_region(results: list[bool]) -> None:
+    other = "5YJ3E1EA7KF000002"
     session = FakeSession(
         [
-            FakeResponse([event(5), event(9, "na")]),
-            FakeResponse([event(10, "na"), event(4, "eu"), event(11)]),
-            FakeResponse([event(12, "na")]),
+            FakeResponse(
+                [
+                    metadata("eu"),
+                    event(12),
+                    event(20, "na"),
+                    event(3, "na", vin=other),
+                ]
+            ),
+            FakeResponse([event()]),
+        ]
+    )
+    stream = make_stream(session)
+    stream.active = True
+
+    for _ in range(5):
+        await stream.__anext__()
+    results.append(
+        check(
+            "metadata files a region-less cursor; it beats the event's region",
+            sent_cursor(session, 1, "eu_cursor") == "20"
+            and sent_cursor(session, 1, "na_cursor") == "3"
+            and sent_cursor(session, 1) is None,
+            f"got {session.calls[1]['params']}",
+        )
+    )
+
+
+async def test_metadata_replaced(results: list[bool]) -> None:
+    session = FakeSession(
+        [
+            FakeResponse([metadata("na"), event(5), metadata("eu"), event(6)]),
+            FakeResponse([event()]),
+        ]
+    )
+    stream = make_stream(session)
+    stream.active = True
+
+    for _ in range(5):
+        await stream.__anext__()
+    results.append(
+        check(
+            "a later metadata for the vin replaces the earlier one",
+            sent_cursor(session, 1, "na_cursor") == "5"
+            and sent_cursor(session, 1, "eu_cursor") == "6",
+            f"got {session.calls[1]['params']}",
+        )
+    )
+
+
+async def test_metadata_reset_on_reconnect(results: list[bool]) -> None:
+    session = FakeSession(
+        [
+            FakeResponse([metadata("eu"), event(12)]),
+            FakeResponse([event(30)]),
             FakeResponse([event()]),
         ]
     )
@@ -241,47 +277,61 @@ async def test_server_version_change(results: list[bool]) -> None:
 
     await stream.__anext__()
     await stream.__anext__()
+    await stream.__anext__()  # body ends, reconnects, reads event(30)
     await stream.__anext__()  # body ends, reconnects
     results.append(
         check(
-            "a region-tagged cursor replaces the legacy one",
-            sent_cursor_names(session, 1) == ["eu_cursor", "na_cursor"]
-            and sent_cursor(session, 1, "na_cursor") == "9"
-            and sent_cursor(session, 1, "eu_cursor") == "0",
-            f"got {session.calls[1]['params']}",
-        )
-    )
-
-    await stream.__anext__()
-    await stream.__anext__()
-    await stream.__anext__()  # body ends, reconnects
-    results.append(
-        check(
-            "an untagged cursor replaces the regional ones",
-            sent_cursor_names(session, 2) == ["cursor"]
-            and sent_cursor(session, 2) == "11",
+            "metadata from an earlier connection files no cursor",
+            sent_cursor(session, 2, "eu_cursor") == "12"
+            and sent_cursor(session, 2, "na_cursor") == "0",
             f"got {session.calls[2]['params']}",
         )
     )
 
-    await stream.__anext__()  # body ends, reconnects
+
+async def test_metadata_dispatch(results: list[bool]) -> None:
+    # The event is routed under its own member, so a {"vin"} listener sees it
+    # without mistaking it for ingest's `metadata` provenance, and a listener
+    # waiting for signal data never receives it.
+    session = FakeSession([FakeResponse([metadata("eu"), event(12)])])
+    stream = make_stream(session, parse_timestamp=True)
+    by_vin: list[dict[str, Any]] = []
+    by_data: list[dict[str, Any]] = []
+    stream.async_add_listener(by_vin.append, {"vin": VIN})
+    stream.async_add_listener(by_data.append, {"vin": VIN, "data": None})
+    stream.active = True
+
+    stream._dispatch(await stream.__anext__())
+    stream._dispatch(await stream.__anext__())
+    first = by_vin[0] if by_vin else {}
     results.append(
         check(
-            "regional positions held before an untagged cursor are dropped",
-            sent_cursor(session, 3, "na_cursor") == "12"
-            and sent_cursor(session, 3, "eu_cursor") == "0",
-            f"got {session.calls[3]['params']}",
+            "a vin listener gets vehicle_metadata under its own member",
+            first.get("vehicle_metadata") == {"region": "eu"}
+            and "metadata" not in first
+            and first.get("timestamp") == 1794045600000,
+            f"got {first}",
+        )
+    )
+    results.append(
+        check(
+            "a data listener receives only the data event",
+            [e.get("cursor") for e in by_data] == [12],
+            f"got {by_data}",
         )
     )
 
 
 async def main() -> int:
     results: list[bool] = []
-    await test_resume(results)
+    await test_cursor_without_region(results)
     await test_first_connect_params(results)
     await test_regional_resume(results)
     await test_unknown_region(results)
-    await test_server_version_change(results)
+    await test_metadata_region(results)
+    await test_metadata_replaced(results)
+    await test_metadata_reset_on_reconnect(results)
+    await test_metadata_dispatch(results)
     passed = sum(results)
     print(f"\n{passed}/{len(results)} checks passed")
     return 0 if passed == len(results) else 1
