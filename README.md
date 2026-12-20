@@ -117,7 +117,7 @@ async def main():
 
 ## Reconnects
 
-After a reconnect the stream resumes the connect-time snapshot from the last event `cursor` it received, so you are not resent what you already have. Events name the `region` whose cache they came from, and the stream keeps one cursor per region and sends each back (`na_cursor`, `eu_cursor`, `0` before one is received), so products from both regions resume. Against a server that names no region it keeps the single last `cursor`, as before. `server`, `vin` and `topics` are fixed for a stream object's lifetime; to use different ones, create a new `TeslemetryStream`, which starts with a full snapshot.
+After a reconnect the stream resumes the connect-time snapshot from the last event `cursor` it received, so you are not resent what you already have. A `vehicle_metadata` event (`{"vehicle_metadata": {"region": "eu"}, "vin": ..., "createdAt": ...}`) names the region whose cache a vehicle's cursors count on the current connection; the server sends it again if that changes. The stream files each cursor under its vehicle's region, or the event's own `region` before any metadata has come, keeps one cursor per region and sends each back (`na_cursor`, `eu_cursor`, `0` before one is received), so products from both regions resume. A cursor with neither is ignored. The `vehicle_metadata` event also reaches listeners filtered on `{"vin": ...}`; it is not the `metadata` member that `ingest()` puts on an event. `server`, `vin` and `topics` are fixed for a stream object's lifetime; to use different ones, create a new `TeslemetryStream`, which starts with a full snapshot.
 
 ## Energy Site Streaming
 
