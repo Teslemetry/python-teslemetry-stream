@@ -26,6 +26,11 @@ include = ["teslemetry_stream*"]
 [tool.setuptools.package-data]
 teslemetry_stream = ["py.typed"]
 
+[tool.uv]
+# A constraint, not an exact build-system requirement: anyone building from the
+# sdist keeps the open range. 82.x is the last setuptools line for Python 3.9.
+build-constraint-dependencies = ["setuptools==82.0.1"]
+
 [tool.ruff]
 line-length = 100
 target-version = "py39"
