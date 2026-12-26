@@ -1,6 +1,6 @@
 """Pin TeslemetryEnum value tables in const.py against tesla-protocol 3.0.1.
 
-These tables are hand-maintained, not derived at runtime (see AGENTS.md for
+These tables are hand-maintained, not derived at runtime (see const.py for
 why), so this test is the thing that would catch drift against the proto
 enum names on a manual re-check - it is not itself a live comparison.
 """

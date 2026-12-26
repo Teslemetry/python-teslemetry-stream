@@ -29,7 +29,13 @@ _REGIONS = ("na", "eu")
 
 
 class TeslemetryStream:
-    """Teslemetry Stream Client"""
+    """Teslemetry Stream Client.
+
+    The connection follows the listeners: adding the first one starts it
+    (unless `manual` is set) and removing the last one closes it. `connect`,
+    `listen` and `close` are there for callers managing it themselves. The
+    client is not an async context manager.
+    """
 
     _response: aiohttp.ClientResponse | None = None
 
@@ -288,6 +294,9 @@ class TeslemetryStream:
                 params[f"{region}_cursor"] = "0"
             for region, cursor in self._cursors.items():
                 params[f"{region}_cursor"] = str(cursor)
+            # sock_read ends a connection that sends no bytes, not even an SSE
+            # keepalive: __anext__ gets a ClientError and reconnects. It is the
+            # only silence detection.
             response = await self._session.get(
                 url,
                 headers=headers,
@@ -319,9 +328,11 @@ class TeslemetryStream:
         A vehicle_metadata event names the region a vin's cursors count on
         this connection, replacing any earlier one for that vin. Until one
         has come, the event's own `region` (servers before vehicle_metadata)
-        is used. A cursor with neither cannot be placed and is ignored: filing
-        it under a guessed region would resume that region from a position
-        that is not its own. An event without a cursor keeps the last one.
+        is used. The vehicle_metadata event is still dispatched to listeners
+        like any other. A cursor with neither cannot be placed and is ignored:
+        filing it under a guessed region would resume that region from a
+        position that is not its own. An event without a cursor keeps the
+        last one.
         """
         vin = data.get(Key.VIN)
         metadata = data.get(Key.VEHICLE_METADATA)
@@ -349,7 +360,8 @@ class TeslemetryStream:
         """
         Close the current response, if any, without changing whether the
         stream is meant to keep running - used by reconnect paths and by
-        listen()'s cleanup, as opposed to close()'s full stop.
+        listen()'s cleanup, as opposed to close()'s full stop. Reconnect paths
+        must not call close(), which cancels the listen task.
         """
         if self._response is not None:
             LOGGER.debug("Disconnecting from %s", self.server)
@@ -507,6 +519,9 @@ class TeslemetryStream:
 
         A second concurrent call joins the already-running owned task
         instead of starting a competing reader on the same connection.
+
+        Logs a warning if it ends, by cancellation included, before ever
+        connecting.
         """
         current_task = asyncio.current_task()
         existing_task = self._listen_task
@@ -616,6 +631,9 @@ class TeslemetryStream:
         if metadata is not None and not isinstance(metadata, dict):
             raise TypeError("metadata must be a dict")
 
+        # This library and tesla-fleet-api do not depend on each other: the shim
+        # shaping a Bluetooth broadcast for this method lives there, and the
+        # consumer connects the two.
         event: dict[str, Any] = {
             # Plain string keys, exactly as a decoded SSE event carries them.
             Key.VIN.value: vin,

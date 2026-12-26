@@ -200,6 +200,8 @@ class TeslemetryStreamVehicle:
     def _on_config_event(self, event: dict[str, Any]) -> None:
         """Sync the record from a server-pushed config event.
 
+        This keeps `fields` current with changes made elsewhere, such as by
+        another client or the console.
         A well-typed `fields` piece replaces the record; a malformed one is
         logged and skipped so it can't corrupt the last-known-good record.
         """
@@ -257,7 +259,8 @@ class TeslemetryStreamVehicle:
 
         On a deterministic upstream rejection (an error-shaped body), the
         batch is terminal: it is not replayed, but the desired config is
-        left in place for the next explicit trigger to attempt again.
+        left in place for the next explicit trigger to attempt again, except
+        on ``streaming_allowance_exceeded``, which discards it.
         """
 
         await asyncio.sleep(1)
@@ -270,6 +273,8 @@ class TeslemetryStreamVehicle:
             if data is None:
                 return
 
+            # Errors arrive wrapped ({"response": null, "error": ...}) but success
+            # is flat ({"updated_vehicles": n}), so never look under "response".
             if error := data.get("error"):
                 LOGGER.error(
                     "Error updating streaming config for %s: %s",
@@ -381,7 +386,10 @@ class TeslemetryStreamVehicle:
         return cast(dict[str, Any], await resp.json())
 
     async def add_field(self, field: Signal | str, interval: int | None = None) -> None:
-        """Handle vehicle data from the stream."""
+        """Enable a streaming field, optionally at an interval in seconds.
+
+        Nothing is sent if the field is already configured as asked.
+        """
         if isinstance(field, Signal):
             field = field.value
 
