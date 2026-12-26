@@ -39,7 +39,10 @@ class Key(StrEnum):
     URL = "url"
     TOTALS = "totals"
     TARIFF_CONTENT_V2 = "tariff_content_v2"
+    #: The provenance dict of an ingested event (see `Metadata`).
     METADATA = "metadata"
+    #: The server event naming the region a vin's cursors count on; not
+    #: related to METADATA.
     VEHICLE_METADATA = "vehicle_metadata"
 
 
@@ -58,6 +61,9 @@ class Metadata(StrEnum):
     RAW = "raw"
 
 
+# Tracks https://api.teslemetry.com/fields.json. It may lag that list: the config
+# API drops a retired field and names it in `ignoredFields` instead of failing
+# the request.
 class Signal(StrEnum):
     """Signals available in Fleet Telemetry streams"""
 
@@ -383,6 +389,9 @@ class SseTopic(StrEnum):
     CREDITS = "credits"
 
 
+# The presets are flat lists per product kind, not split by whether a topic has a
+# connect-time snapshot: that is server behaviour this library does not encode.
+
 #: Convenience preset - every vehicle topic. Expands client-side to exact
 #: wire names; passing this to `TeslemetryStream(topics=...)` is equivalent
 #: to legacy-all for a vehicle connection, minus energy/account topics.
@@ -503,6 +512,7 @@ def is_energy_totals(totals: dict[str, Any]) -> bool:
     (null when the day is empty), while `wall_connector_totals` is keyed by
     Wall Connector DIN and may be empty.
     """
+    # A new topic with this envelope needs its own payload discriminator.
     return any(field in totals for field in EnergyHistoryTotals.__dataclass_fields__)
 
 
@@ -582,6 +592,12 @@ class TeslaDoors:
     TrunkRear: bool
 
 
+# The value tables below are maintained by hand against the proto enum
+# descriptors of the `tesla-protocol` package rather than derived at runtime:
+# it brings protobuf and googleapis-common-protos, too heavy for static string
+# lists, and consumers such as Home Assistant integrations are sensitive to
+# protobuf pinning. tests/test_enum_tables.py pins the drift-prone tables for a
+# manual re-check; it is not a live comparison.
 class TeslemetryEnum:
     """Helper class to handle options for protobuf enums."""
 

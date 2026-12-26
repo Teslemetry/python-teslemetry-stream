@@ -20,7 +20,16 @@ class TeslemetryStreamEnergySite:
     full documents rather than field deltas, and there is no per-field
     config to enable - the server auto-polls subscribed sites - so listeners
     here just filter and unwrap the matching topic.
+
+    Their events are flat envelopes, `{createdAt, site_id, isCache?,
+    <topic>: ...}`, with nothing nested under `data`. The server sends a
+    snapshot on connect and then publishes on change, so silence means no
+    change; read the REST API when freshness matters.
     """
+
+    # No helper recombines site_info with tariff_content_v2: it could only cover
+    # V2, as the V1 tariff_content has no stream topic. Callers wanting both
+    # tariffs use the REST site_info endpoint.
 
     def __init__(self, stream: TeslemetryStream, site_id: int):
         self.stream = stream
