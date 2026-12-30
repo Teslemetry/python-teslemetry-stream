@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Callable
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, Literal, TypeVar, cast
 
 import aiohttp
@@ -187,7 +187,7 @@ class TeslemetryStreamVehicle:
             self._populate_flight = flight
         try:
             await asyncio.shield(flight)
-        except (aiohttp.ClientError, asyncio.TimeoutError) as error:
+        except (TimeoutError, aiohttp.ClientError) as error:
             # Unlike a 404, a failed fetch isn't authoritative - stay
             # unpopulated and let the caller proceed against whatever
             # `fields` currently holds, rather than raising into a
@@ -352,7 +352,7 @@ class TeslemetryStreamVehicle:
         for attempt in (1, 2):
             try:
                 return await self.patch_config(config)
-            except (aiohttp.ClientError, asyncio.TimeoutError) as error:
+            except (TimeoutError, aiohttp.ClientError) as error:
                 LOGGER.error(
                     "Network error updating streaming config for %s (attempt %s/2): %s",
                     self.vin,
@@ -3451,7 +3451,7 @@ def make_datetime(
         data = event["data"][signal]
         if isinstance(data, int):
             try:
-                data = datetime.fromtimestamp(data, tz=timezone.utc)
+                data = datetime.fromtimestamp(data, tz=UTC)
             except ValueError:
                 data = None
         callback(data)

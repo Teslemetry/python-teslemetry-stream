@@ -1,18 +1,14 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime, timezone
-from enum import Enum
+from datetime import UTC, datetime
+from enum import Enum, StrEnum
 from functools import cached_property
 from typing import Any
 
 
 class IntEnum(int, Enum):
     """Integer Enum"""
-
-
-class StrEnum(str, Enum):
-    """String Enum"""
 
 
 class Key(StrEnum):
@@ -471,7 +467,7 @@ def parse_created_at(created_at: str) -> datetime:
     parsing, just returned as a `datetime` instead of epoch milliseconds.
     """
     main, _, fraction = created_at.partition(".")
-    dt = datetime.strptime(main, "%Y-%m-%dT%H:%M:%S").replace(tzinfo=timezone.utc)
+    dt = datetime.strptime(main, "%Y-%m-%dT%H:%M:%S").replace(tzinfo=UTC)
     return dt.replace(microsecond=int(fraction[:3] or 0) * 1000) if fraction else dt
 
 
