@@ -57,6 +57,15 @@ jobs:
             uv run python "$f"
           done
 
+  # The ruleset on main requires this one name, so the version list can change without a settings change.
+  tests:
+    name: Tests
+    needs: test
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - run: test "${{ needs.test.result }}" = success
+
   build:
     name: Build distribution
     runs-on: ubuntu-latest
