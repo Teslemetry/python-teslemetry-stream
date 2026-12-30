@@ -4,7 +4,7 @@ import asyncio
 import json
 import logging
 from collections.abc import Awaitable, Callable, Iterable
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from importlib.metadata import version
 from typing import Any, cast
 
@@ -89,9 +89,7 @@ class TeslemetryStream:
         ] = {}
         self._connection_listeners: dict[Callable[..., Any], Callable[[bool], None]] = {}
         self._listen_task: asyncio.Task[None] | None = None
-        # Created lazily in connect() - asyncio.Lock() requires a running
-        # loop on Python 3.9, and streams are commonly built before one.
-        self._connect_lock: asyncio.Lock | None = None
+        self._connect_lock = asyncio.Lock()
         self._session = session
         self.access_token = access_token
         self.parse_timestamp = parse_timestamp
@@ -269,8 +267,6 @@ class TeslemetryStream:
         if not self.server:
             await self.get_config()
 
-        if self._connect_lock is None:
-            self._connect_lock = asyncio.Lock()
         async with self._connect_lock:
             if not self.active:
                 # Stopped while waiting for the lock; a concurrent caller may
@@ -734,4 +730,4 @@ def _describe(error: BaseException) -> str:
 
 def _now() -> str:
     """Current time in the same format the stream sends `createdAt` in."""
-    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
+    return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
