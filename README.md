@@ -153,9 +153,6 @@ async def main():
         stream.close()
 ```
 
-> **Note:** Energy site streaming ships flag-gated behind [Teslemetry/api#310](https://github.com/Teslemetry/api/pull/310).
-> Until that server feature is enabled, `listen_LiveStatus`/`listen_SiteInfo` will simply never fire.
-
 `site_info` never carries `tariff_content`/`tariff_content_v2` - the site's V2
 tariff is its own `tariff_content_v2` event, published only when it changes.
 Like `site_info`, event silence means no change, never staleness; freshness
