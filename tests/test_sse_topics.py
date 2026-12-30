@@ -1,15 +1,14 @@
-"""Checks the api PR 318/319 SSE protocol additions: the `topics` allowlist
-query parameter and the `tariff_content_v2` topic (including
-null-as-removal).
+"""Checks the `topics` allowlist query parameter and the `tariff_content_v2`
+topic (including null-as-removal).
 
-Fixtures mirror the authoritative schemas in Teslemetry/api:
-- `src/lib/sseTopics.ts` for the exact wire topic names and `topics` being
-  an additive, omission-preserves-legacy-behavior query parameter.
-- `src/routes/sse/tariffContentV2Schema.ts` for the tariff_content_v2 event
-  shape (`createdAt`/`site_id`/`isCache?`/`tariff_content_v2`, the last
-  nullable to signal removal).
-- `src/routes/sse/siteInfoSchema.ts` for the now-slim `site_info` event
-  (never carries `tariff_content`/`tariff_content_v2`).
+Fixtures mirror the authoritative topics and schemas in Teslemetry/platform
+`internal/stream/topics.go` and `internal/stream/schema.go`:
+- the exact wire topic names, and `topics` being an additive,
+  omission-preserves-legacy-behavior query parameter.
+- the tariff_content_v2 event shape (`createdAt`/`site_id`/`isCache?`/
+  `tariff_content_v2`, the last nullable to signal removal).
+- the slim `site_info` event (never carries
+  `tariff_content`/`tariff_content_v2`).
 """
 from __future__ import annotations
 

@@ -1,9 +1,9 @@
-"""Checks energy site listener filtering against PR 310/316's SSE event shapes.
+"""Checks energy site listener filtering against the SSE event shapes.
 
-Fixtures mirror the `liveStatusSchema`/`siteInfoSchema` from Teslemetry/api
-PR 310: a flat envelope of `createdAt`, `site_id`, optional `isCache`, and
-the full document under `live_status`/`site_info` (opaque, not a delta).
-`energy_totals` fixtures mirror the api's `energyTotalsNotification` shape:
+Fixtures mirror the energy topics and schemas in Teslemetry/platform
+`internal/stream/topics.go` and `internal/stream/schema.go`: a flat envelope
+of `createdAt`, `site_id`, optional `isCache`, and the full document under
+`live_status`/`site_info` (opaque, not a delta). `energy_totals` fixtures are
 `id`/`date`/`createdAt`/`totals`, with `isCache` present only when true - no
 `site_id`, `product_type`, `topic`, or `url` keys.
 """
