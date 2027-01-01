@@ -3221,16 +3221,35 @@ class TeslemetryStreamVehicle:
             {"vin": self.vin, "data": {Signal.SEMI_CRUISE_SPEED_LIMIT_MPH: None}},
         )
 
+    def _listen_charging(self, callback: Callable[[bool], None]) -> Callable[[], None]:
+        """Listen for charging starting and ending, from Detailed Charge State.
+
+        Starting/Charging is charging, Disconnected/NoPower/Complete/Stopped is
+        not, and any other state (or none) says nothing. Calls back on the
+        first state that says either, then only when that changes.
+        """
+        charging: bool | None = None
+
+        def _update(state: str | None) -> None:
+            nonlocal charging
+            was_charging = charging
+            if state in {"Starting", "Charging"}:
+                charging = True
+            elif state in {"Disconnected", "NoPower", "Complete", "Stopped"}:
+                charging = False
+            if charging is not None and charging is not was_charging:
+                callback(charging)
+
+        return self.listen_DetailedChargeState(_update)
+
     def listen_ChargerPower(
         self, callback: Callable[[float | None], None]
     ) -> Callable[[], None]:
         """Listen for charger power, which arrives as AC or DC power.
 
         Combines AC Charging Power and DC Charging Power into one value, gated
-        by Detailed Charge State: Starting/Charging is charging,
-        Disconnected/NoPower/Complete/Stopped is not, and any other state (or
-        none) says nothing. Power is zeroed when charging ends, since neither
-        source is reliably reset then.
+        by Detailed Charge State. Power is zeroed when charging ends, since
+        neither source is reliably reset then.
         """
         power: dict[str, float | None] = {"ac": None, "dc": None}
         charging: bool | None = None
@@ -3248,22 +3267,17 @@ class TeslemetryStreamVehicle:
             seen.update(power)
             callback(dc or (ac if ac is not None else dc))
 
-        def _update_charging(state: str | None) -> None:
+        def _update_charging(value: bool) -> None:
             nonlocal charging
-            was_charging = charging
-            # Any other state, or none, says nothing about charging
-            if state in {"Starting", "Charging"}:
-                charging = True
-            elif state in {"Disconnected", "NoPower", "Complete", "Stopped"}:
-                charging = False
+            charging = value
             # The consumer may hold a restored power that was never streamed here
-            if was_charging is not False and charging is False:
+            if not charging:
                 power["ac"] = power["dc"] = 0
                 callback(0)
 
         # Listeners run in registration order, so the charge state is
         # registered first to gate power sent in the same message
-        unsub_state = self.listen_DetailedChargeState(_update_charging)
+        unsub_state = self._listen_charging(_update_charging)
         unsub_ac = self.listen_ACChargingPower(lambda value: _update("ac", value))
         unsub_dc = self.listen_DCChargingPower(lambda value: _update("dc", value))
 
@@ -3346,6 +3360,37 @@ class TeslemetryStreamVehicle:
         return self._listen_active_route(
             self.listen_ExpectedEnergyPercentAtTripArrival, callback
         )
+
+    def listen_ACChargerPower(
+        self, callback: Callable[[float | None], None]
+    ) -> Callable[[], None]:
+        """Listen for AC charger power, zeroed when charging ends.
+
+        AC Charging Power gated by Detailed Charge State, since vehicles do
+        not reliably send a final zero.
+        """
+        charging: bool | None = None
+
+        def _update(value: float | None) -> None:
+            callback(value if charging is not False or value is None else 0)
+
+        def _update_charging(value: bool) -> None:
+            nonlocal charging
+            charging = value
+            # The consumer may hold a restored power that was never streamed here
+            if not charging:
+                callback(0)
+
+        # Listeners run in registration order, so the charge state is
+        # registered first to gate power sent in the same message
+        unsub_state = self._listen_charging(_update_charging)
+        unsub_ac = self.listen_ACChargingPower(_update)
+
+        def _unsubscribe() -> None:
+            unsub_ac()
+            unsub_state()
+
+        return _unsubscribe
 
 
 def make_int(
